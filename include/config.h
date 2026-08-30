@@ -100,7 +100,7 @@
 #define ALIGN_LOCK_TOLERANCE_DEG    1.0f  // Verify-and-Hold: dianggap "terkunci" di bawah ini
 #define ALIGN_HOLD_MS               1000  // Wajib bertahan dalam toleransi selama ini sebelum sah
 #define ALIGN_TIMEOUT_MS            2000  // Kalau masih hunting setelah ini -> paksa lanjut
-#define ALIGN_SETTLE_MS             2000  // Smart delay peredam inersia (imuUpdate() tetap jalan)
+#define ALIGN_SETTLE_MS             1000  // Smart delay peredam inersia (imuUpdate() tetap jalan)
 
 // ------------------------------------------------------------
 // 5. MOTOR SPEED (duty cycle 0-255, sesuai LEDC_RESOLUTION = 8 bit)
@@ -110,8 +110,8 @@
 // pivot kasar sebelum 2-stage braking menurunkannya. MOTOR_PIVOT_SPEED
 // terpisah dari revisi sebelumnya DIHAPUS — disatukan lagi ke sini
 // supaya persis cocok dengan tool tervalidasi.
-#define MOTOR_DRIVE_SPEED    175
-#define ALIGN_SPEED_FIXED    120  // Kecepatan tetap koreksi ALIGN_GRID
+#define MOTOR_DRIVE_SPEED    180
+#define ALIGN_SPEED_FIXED    125  // Kecepatan tetap koreksi ALIGN_GRID
 
 // ------------------------------------------------------------
 // 6. TIMING
@@ -120,11 +120,11 @@
 #define COMM_TASK_PERIOD_MS         50    // Core 0 (Communicator) = 20 Hz
 #define HEARTBEAT_INTERVAL_MS     5000    // Interval HTTP POST heartbeat ke Kios Web
 #define CHECKPOINT_DELAY_MS      10000    // Jeda non-blocking di checkpoint (rak/start)
-#define BLIND_FORWARD_MS          1500    // [BARU] Durasi maju ekstra pasca-garis optik
+#define BLIND_FORWARD_MS          500    // [BARU] Durasi maju ekstra pasca-garis optik
 #define WIFI_RECONNECT_INTERVAL_MS 5000
 #define WS_RECONNECT_INTERVAL_MS   3000
 
-#define ODOMETRY_ARM_THRESHOLD      0.50f // Failsafe validasi ganda: odometri mengunci sensor optik
+#define ODOMETRY_ARM_THRESHOLD      0.30f // Failsafe validasi ganda: odometri mengunci sensor optik
 
 // ------------------------------------------------------------
 // 6b. WATCHDOG & SAFETY TIMEOUTS (tambahan di luar aturan literal,
@@ -220,7 +220,7 @@ struct RouteNode {
 
 struct Route {
     char      name[10];
-    RouteNode nodes[10];
+    RouteNode nodes[15];
     uint8_t   nodeCount;   // Panjang HANYA fase pergi — fase pulang dibaca terbalik otomatis
 };
 
@@ -259,14 +259,59 @@ const Route ALL_ROUTES[] = {
     {
         "B",
         {
-            {CMD_FORWARD_ENCODER, 8000.0f},
-            {CMD_PIVOT_GY25, -90.0f},
-            {CMD_FORWARD_TO_RACK, 0.0f}
+           {CMD_FORWARD_ENCODER, 800.0f},  // Maju lurus dari Start ke Simpang
+            {CMD_PIVOT_GY25, 90.0f},         // Berputar ke kanan menghadap rak target
+            {CMD_FORWARD_ENCODER, 3500.0f} ,
+            {CMD_PIVOT_GY25, -90.0f}, 
+            {CMD_FORWARD_ENCODER, 3900.0f} ,
+            {CMD_PIVOT_GY25, 90.0f}, 
+            {CMD_FORWARD_TO_RACK, 400.0f},
         },
-        3
-    }
+        7
+    },
+    {
+        "C",
+        {
+            {CMD_FORWARD_ENCODER, 1800.0f},  // Maju lurus dari Start ke Simpang
+            {CMD_PIVOT_GY25, 90.0f},         // Berputar ke kanan menghadap rak target
+            {CMD_FORWARD_ENCODER, 2100.0f} ,
+            {CMD_PIVOT_GY25, -90.0f}, 
+            {CMD_FORWARD_ENCODER, 5250.0f} ,
+            {CMD_PIVOT_GY25, -90.0f}, 
+            {CMD_FORWARD_ENCODER, 2150.0f},
+            {CMD_PIVOT_GY25, 90.0f},
+            {CMD_FORWARD_ENCODER, 1250.0f}, 
+            {CMD_PIVOT_GY25, 90.0f},
+            {CMD_FORWARD_ENCODER, 2000.0f},
+            {CMD_PIVOT_GY25, -90.0f},
+            {CMD_FORWARD_TO_RACK, 400.0f},
+
+        },
+        13
+    },
+    {
+        "D",
+        {
+            {CMD_FORWARD_ENCODER, 1800.0f},  // Maju lurus dari Start ke Simpang
+            {CMD_PIVOT_GY25, -90.0f},         // Berputar ke kanan menghadap rak target
+            {CMD_FORWARD_ENCODER, 2100.0f} ,
+            {CMD_PIVOT_GY25, 90.0f}, 
+            {CMD_FORWARD_ENCODER, 5250.0f} ,
+            {CMD_PIVOT_GY25, 90.0f}, 
+            {CMD_FORWARD_ENCODER, 2150.0f},
+            {CMD_PIVOT_GY25, -90.0f},
+            {CMD_FORWARD_ENCODER, 1250.0f}, 
+            {CMD_PIVOT_GY25, -90.0f},
+            {CMD_FORWARD_ENCODER, 2000.0f},
+            {CMD_PIVOT_GY25, 90.0f},
+            {CMD_FORWARD_TO_RACK, 400.0f},
+
+        },
+        13
+
+    },
 };
 
-const uint8_t NUM_ROUTES = 2;
+const uint8_t NUM_ROUTES = 4;
 
 #endif // CONFIG_H

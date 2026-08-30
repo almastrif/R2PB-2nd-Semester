@@ -253,9 +253,10 @@ static bool          g_alignIsSettling   = false;
 static RobotState    g_stateAfterAlign   = RobotState::IDLE;
 
 // --- Aturan 4: Dynamic Auto-Reverse ---
-static bool g_isReturning     = false;
-static bool g_pendingUTurn    = false;
-static bool g_isInjectedUTurn = false;
+static bool g_isReturning           = false;
+static bool g_pendingUTurn          = false;
+static bool g_isInjectedUTurn       = false;
+static bool g_pendingExitBlindDrive = false; // [BARU] Flag untuk memicu delay keluar rak
 
 static const Route* getActiveRoute() {
     return (g_currentRouteIndex >= 0 && g_currentRouteIndex < (int8_t)NUM_ROUTES)
@@ -270,11 +271,13 @@ static void advanceNodeIndex() {
 }
 
 // Reset penuh semua flag navigasi — dipakai saat STOP, ERROR, atau rute baru dimulai
+// Reset penuh semua flag navigasi — dipakai saat STOP, ERROR, atau rute baru dimulai
 static void resetNavFlags() {
-    g_isReturning     = false;
-    g_pendingUTurn    = false;
-    g_isInjectedUTurn = false;
-    g_alignIsSettling = false;
+    g_isReturning           = false;
+    g_pendingUTurn          = false;
+    g_isInjectedUTurn       = false;
+    g_alignIsSettling       = false;
+    g_pendingExitBlindDrive = false; 
 }
 
 // ------------------------------------------------------------
@@ -398,6 +401,40 @@ RobotState handleDriveEncoder() {
         Serial.println("[NAV][ERROR] Timeout DRIVE_ENCODER.");
         return RobotState::ERROR;
     }
+
+    // ==========================================================
+    // [FITUR BARU] BLIND OVERDRIVE KELUAR RAK (PRESISI PULANG)
+    // ==========================================================
+    if (g_pendingExitBlindDrive) {
+        Serial.println("[NAV] Mengeksekusi Blind Forward Keluar Rak (500ms) untuk sinkronisasi jarak...");
+        unsigned long blindStart = millis();
+        g_lastStraightError = 0.0f; // Reset memori PD
+
+        while (millis() - blindStart < (unsigned long)BLIND_FORWARD_MS) {
+            imuUpdate(); // Wajib dikuras agar buffer Serial2 tidak menumpuk/lag
+
+            float err = normalizeAngleDeg(g_straightTargetYaw - imuGetYaw());
+            float dErr = err - g_lastStraightError;
+            g_lastStraightError = err;
+
+            float steer = (err * KP_STRAIGHT) + (dErr * KD_STRAIGHT);
+
+            int lPWM  = (int)(-MOTOR_DRIVE_SPEED + steer);
+            int rPWM  = (int)(-MOTOR_DRIVE_SPEED - steer);
+            setMotor(lPWM, rPWM);
+
+            vTaskDelay(pdMS_TO_TICKS(NAV_TASK_PERIOD_MS));
+        }
+        
+        // Setelah selesai keluar rak 500ms, bersihkan encoder dan reset timer keamanan
+        // agar perhitungan jarak rute pulang dimulai MURNI 0 DARI LUAR RAK.
+        resetEncoders();
+        g_startPulseKiri  = 0;
+        g_startPulseKanan = 0;
+        g_stateEnteredMs  = millis(); 
+        g_pendingExitBlindDrive = false;
+    }
+    // ==========================================================
 
     long pKiri  = readPulseKiri()  - g_startPulseKiri;
     long pKanan = readPulseKanan() - g_startPulseKanan;
@@ -544,7 +581,7 @@ RobotState handlePivotGy25() {
     }
     
     if (fabsf(error) < 10.0f) {
-        dynamicSpeed = 60; // Tahap 2 Merayap (bertindak sebagai rem inersia)
+        dynamicSpeed = 125; // Tahap 2 Merayap (bertindak sebagai rem inersia)
     }
 
     if (error > 0.0f) {
@@ -639,21 +676,18 @@ RobotState handleCheckpointDelay() {
         Serial.println("[NAV] Jeda checkpoint 10 detik selesai.");
 
         if (!g_isReturning) {
-            // Aturan 4.1: tiba di rak (akhir fase pergi) -> mulai U-Turn + fase pulang.
-            // Index SENGAJA TIDAK di-advance, tetap tertahan di posisi saat ini.
             Serial.println("[NAV] Fase pergi selesai -> memulai U-Turn otomatis & fase pulang.");
-            g_isReturning  = true;
-            g_pendingUTurn = true;
+            g_isReturning           = true;
+            g_pendingUTurn          = true;
+            g_pendingExitBlindDrive = true; // [BARU] Picu blind overdrive saat jalan pulang!
         } else {
-            // Aturan 4.3 (khusus index 0): checkpoint START tervalidasi -> rute pulang selesai.
             Serial.println("[NAV] Checkpoint START tervalidasi -> rute pulang selesai.");
-            advanceNodeIndex(); // isReturning=true -> mendekremen ke bawah 0
+            advanceNodeIndex(); 
         }
         return RobotState::READ_NEXT_NODE;
     }
     return RobotState::CHECKPOINT_DELAY;
 }
-
 // ------------------------------------------------------------
 // STATE_ERROR (tambahan watchdog, di luar aturan literal)
 // ------------------------------------------------------------
