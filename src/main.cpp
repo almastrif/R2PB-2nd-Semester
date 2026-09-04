@@ -257,6 +257,7 @@ static bool g_isReturning           = false;
 static bool g_pendingUTurn          = false;
 static bool g_isInjectedUTurn       = false;
 static bool g_pendingExitBlindDrive = false; // [BARU] Flag untuk memicu delay keluar rak
+static bool g_pendingFinalUTurn     = false;
 
 static const Route* getActiveRoute() {
     return (g_currentRouteIndex >= 0 && g_currentRouteIndex < (int8_t)NUM_ROUTES)
@@ -271,13 +272,13 @@ static void advanceNodeIndex() {
 }
 
 // Reset penuh semua flag navigasi — dipakai saat STOP, ERROR, atau rute baru dimulai
-// Reset penuh semua flag navigasi — dipakai saat STOP, ERROR, atau rute baru dimulai
 static void resetNavFlags() {
     g_isReturning           = false;
     g_pendingUTurn          = false;
     g_isInjectedUTurn       = false;
     g_alignIsSettling       = false;
     g_pendingExitBlindDrive = false; 
+    g_pendingFinalUTurn     = false; // [PERBAIKAN] Wajib ditambahkan agar bisa putar balik di misi ke-2 dst!
 }
 
 // ------------------------------------------------------------
@@ -327,11 +328,22 @@ RobotState handleReadNextNode() {
 
     // --- Aturan 4.4: fase pulang selesai (index < 0) ---
     if (g_isReturning && g_currentNodeIndex < 0) {
-        Serial.println("[NAV] Rute pulang selesai seluruhnya. Kembali ke IDLE (STANDBY).");
-        g_currentRouteIndex = -1;
-        g_currentNodeIndex  = 0;
-        resetNavFlags();
-        return RobotState::IDLE;
+        if (!g_pendingFinalUTurn) {
+            Serial.println("[NAV] Tiba di markas. Mengeksekusi U-Turn 180 derajat untuk persiapan misi selanjutnya...");
+            g_pendingFinalUTurn = true;
+            g_pivot.startYaw  = imuGetYaw();
+            g_pivot.targetYaw = normalizeAngleDeg(getNearestAbsoluteGrid(imuGetYaw()) + 180.0f);
+            g_pivot.initiated = true;
+            g_isInjectedUTurn = true; // Supaya index tidak berubah
+            g_stateEnteredMs  = millis();
+            return RobotState::PIVOT_GY25; // Masuk ke fase putar
+        } else {
+            Serial.println("[NAV] U-Turn markas selesai. Robot menghadap depan. Kembali ke IDLE (STANDBY).");
+            g_currentRouteIndex = -1;
+            g_currentNodeIndex  = 0;
+            resetNavFlags();
+            return RobotState::IDLE;
+        }
     }
 
     // --- Jaring pengaman: fase pergi habis tanpa CMD_FORWARD_TO_RACK ---
@@ -357,21 +369,34 @@ RobotState handleReadNextNode() {
         }
     }
 
-    switch (node.cmdType) {
+   switch (node.cmdType) {
         case CMD_FORWARD_ENCODER:
-        case CMD_FORWARD_TO_RACK:
+        case CMD_FORWARD_TO_RACK: {
             resetEncoders();
             g_startPulseKiri    = 0;
             g_startPulseKanan   = 0;
             g_lastStraightError = 0.0f;
 
-            // Aturan 3: SEBELUM MAJU, wajib ALIGN_GRID dulu.
             g_straightTargetYaw = getNearestAbsoluteGrid(imuGetYaw());
-            g_stateAfterAlign   = (node.cmdType == CMD_FORWARD_ENCODER)
+            RobotState nextDriveState = (node.cmdType == CMD_FORWARD_ENCODER)
                                       ? RobotState::DRIVE_ENCODER
                                       : RobotState::DRIVE_OPTICAL;
-            g_alignStartMs = millis();
-            return RobotState::ALIGN_GRID;
+
+            // Logika: Hanya lakukan kalibrasi ALIGN_GRID pada langkah maju PERTAMA pergi, dan langkah maju PERTAMA pulang
+            bool isFirstOutward = (!g_isReturning && g_currentNodeIndex == 0);
+            bool isFirstReturn  = (g_isReturning && g_currentNodeIndex == (int8_t)route->nodeCount - 1);
+
+            if (isFirstOutward || isFirstReturn) {
+                Serial.println("[NAV] Memulai rute/pulang, melakukan kalibrasi lurus (ALIGN_GRID)...");
+                g_stateAfterAlign = nextDriveState;
+                g_alignStartMs = millis();
+                return RobotState::ALIGN_GRID;
+            } else {
+                // Lewati kalibrasi lurus, langsung melaju ke titik berikutnya
+                g_stateEnteredMs = millis(); 
+                return nextDriveState;
+            }
+        }
 
         case CMD_PIVOT_GY25:
             g_pivot.startYaw  = imuGetYaw();
